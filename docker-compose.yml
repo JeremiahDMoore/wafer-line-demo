@@ -1,0 +1,16 @@
+services:
+  waferline:
+    build:
+      context: .
+    ports:
+      - "8080:8080"
+    environment:
+      PORT: "8080"
+      WEB_DIR: "/app/web/dist"
+      DATA_DIR: "/app/data"
+    volumes:
+      - waferline-data:/app/data
+    restart: unless-stopped
+
+volumes:
+  waferline-data:

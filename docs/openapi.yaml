@@ -1,0 +1,434 @@
+openapi: 3.1.0
+info:
+  title: Waferline Fab Control API
+  version: 1.0.0
+  description: >
+    Portfolio API for simulated semiconductor-fab equipment telemetry,
+    guarded commands, experiment orchestration, alerts, and audit records.
+servers:
+  - url: http://localhost:8080
+paths:
+  /api/health:
+    get:
+      summary: Check service health
+      responses:
+        "200":
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, service, time]
+                properties:
+                  status:
+                    type: string
+                    const: ok
+                  service:
+                    type: string
+                  time:
+                    type: string
+                    format: date-time
+  /api/overview:
+    get:
+      summary: Read fleet-level metrics
+      responses:
+        "200":
+          description: Current fab overview
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Overview"
+  /api/tools:
+    get:
+      summary: List tools and recent telemetry
+      responses:
+        "200":
+          description: Tool fleet
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Tool"
+  /api/tools/{toolId}:
+    parameters:
+      - $ref: "#/components/parameters/ToolId"
+    get:
+      summary: Read one tool
+      responses:
+        "200":
+          description: Tool state
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Tool"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/tools/{toolId}/commands:
+    parameters:
+      - $ref: "#/components/parameters/ToolId"
+    post:
+      summary: Apply a guarded equipment command
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+            minLength: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CommandRequest"
+      responses:
+        "202":
+          description: Command accepted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CommandResult"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Invalid state transition
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /api/experiments:
+    get:
+      summary: List experiments
+      responses:
+        "200":
+          description: Experiment queue
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Experiment"
+    post:
+      summary: Queue an experiment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateExperimentRequest"
+      responses:
+        "201":
+          description: Experiment queued
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Experiment"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+  /api/alerts:
+    get:
+      summary: List alerts
+      responses:
+        "200":
+          description: Alert list
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Alert"
+  /api/audit:
+    get:
+      summary: Read persisted audit entries
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 20
+      responses:
+        "200":
+          description: Audit entries in chronological order
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/AuditEntry"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+  /api/events:
+    get:
+      summary: Stream complete fab snapshots
+      responses:
+        "200":
+          description: Server-sent event stream
+          content:
+            text/event-stream:
+              schema:
+                type: string
+  /api/demo/fault:
+    post:
+      summary: Inject a portfolio-only equipment fault
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [toolId]
+              properties:
+                toolId:
+                  type: string
+      responses:
+        "202":
+          description: Tool moved to fault state
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Tool"
+        "404":
+          $ref: "#/components/responses/NotFound"
+components:
+  parameters:
+    ToolId:
+      name: toolId
+      in: path
+      required: true
+      schema:
+        type: string
+      example: LITHO-01
+  responses:
+    BadRequest:
+      description: Invalid request
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+  schemas:
+    ToolStatus:
+      type: string
+      enum: [idle, running, paused, maintenance, fault]
+    TelemetryPoint:
+      type: object
+      required:
+        [timestamp, temperatureC, pressureMTorr, powerKW, utilizationPct, throughputWPH]
+      properties:
+        timestamp:
+          type: string
+          format: date-time
+        temperatureC:
+          type: number
+        pressureMTorr:
+          type: number
+        powerKW:
+          type: number
+        utilizationPct:
+          type: number
+          minimum: 0
+          maximum: 100
+        throughputWPH:
+          type: number
+          minimum: 0
+    Tool:
+      type: object
+      required:
+        [id, name, type, bay, status, healthScore, lastMaintenance, updatedAt, telemetry]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        type:
+          type: string
+        bay:
+          type: string
+        status:
+          $ref: "#/components/schemas/ToolStatus"
+        healthScore:
+          type: integer
+          minimum: 0
+          maximum: 100
+        currentLot:
+          type: string
+        recipe:
+          type: string
+        operator:
+          type: string
+        lastMaintenance:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        telemetry:
+          type: array
+          items:
+            $ref: "#/components/schemas/TelemetryPoint"
+    Overview:
+      type: object
+      required:
+        [generatedAt, toolsOnline, toolsTotal, activeTools, activeExperiments, averageHealth, averageYieldPct, throughputWPH, openAlerts]
+      properties:
+        generatedAt:
+          type: string
+          format: date-time
+        toolsOnline:
+          type: integer
+        toolsTotal:
+          type: integer
+        activeTools:
+          type: integer
+        activeExperiments:
+          type: integer
+        averageHealth:
+          type: integer
+        averageYieldPct:
+          type: number
+        throughputWPH:
+          type: number
+        openAlerts:
+          type: integer
+    Alert:
+      type: object
+      required: [id, toolId, severity, title, message, createdAt, active]
+      properties:
+        id:
+          type: string
+        toolId:
+          type: string
+        severity:
+          type: string
+          enum: [info, warning, critical]
+        title:
+          type: string
+        message:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+        active:
+          type: boolean
+    Experiment:
+      type: object
+      required:
+        [id, name, recipe, owner, priority, status, toolIds, progressPct, createdAt]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        recipe:
+          type: string
+        owner:
+          type: string
+        priority:
+          type: string
+          enum: [normal, high, critical]
+        status:
+          type: string
+          enum: [queued, running, complete]
+        toolIds:
+          type: array
+          items:
+            type: string
+        progressPct:
+          type: integer
+          minimum: 0
+          maximum: 100
+        createdAt:
+          type: string
+          format: date-time
+        startedAt:
+          type: string
+          format: date-time
+    CommandRequest:
+      type: object
+      additionalProperties: false
+      required: [command, reason]
+      properties:
+        command:
+          type: string
+          enum: [start, pause, stop, maintenance, clear_fault]
+        reason:
+          type: string
+        actor:
+          type: string
+    CommandResult:
+      type: object
+      required: [commandId, toolId, previousStatus, currentStatus, accepted, message, createdAt]
+      properties:
+        commandId:
+          type: string
+        toolId:
+          type: string
+        previousStatus:
+          $ref: "#/components/schemas/ToolStatus"
+        currentStatus:
+          $ref: "#/components/schemas/ToolStatus"
+        accepted:
+          type: boolean
+        message:
+          type: string
+        createdAt:
+          type: string
+          format: date-time
+    CreateExperimentRequest:
+      type: object
+      additionalProperties: false
+      required: [name, recipe, toolIds]
+      properties:
+        name:
+          type: string
+        recipe:
+          type: string
+        owner:
+          type: string
+        priority:
+          type: string
+          enum: [normal, high, critical]
+        toolIds:
+          type: array
+          minItems: 1
+          items:
+            type: string
+    AuditEntry:
+      type: object
+      required: [id, at, actor, action, resource, reason]
+      properties:
+        id:
+          type: string
+        at:
+          type: string
+          format: date-time
+        actor:
+          type: string
+        action:
+          type: string
+        resource:
+          type: string
+        previousStatus:
+          $ref: "#/components/schemas/ToolStatus"
+        currentStatus:
+          $ref: "#/components/schemas/ToolStatus"
+        reason:
+          type: string
+        idempotencyKey:
+          type: string
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
