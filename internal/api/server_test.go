@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -71,5 +72,63 @@ func TestCreateExperiment(t *testing.T) {
 
 	if recorder.Code != http.StatusCreated {
 		t.Fatalf("status = %d, want %d: %s", recorder.Code, http.StatusCreated, recorder.Body.String())
+	}
+}
+
+func TestSecurityHeadersAndSameOriginAPI(t *testing.T) {
+	t.Parallel()
+	request := httptest.NewRequest(http.MethodGet, "/api/overview", nil)
+	request.Header.Set("Origin", "https://untrusted.example")
+	recorder := httptest.NewRecorder()
+
+	testHandler(t).ServeHTTP(recorder, request)
+
+	if recorder.Header().Get("Content-Security-Policy") == "" {
+		t.Fatal("Content-Security-Policy header is missing")
+	}
+	if origin := recorder.Header().Get("Access-Control-Allow-Origin"); origin != "" {
+		t.Fatalf("Access-Control-Allow-Origin = %q, want empty", origin)
+	}
+}
+
+func TestStaticFilesStayInsideWebRoot(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	webDir := filepath.Join(root, "web")
+	if err := os.MkdirAll(webDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(webDir, "index.html"), []byte("safe index"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "secret.txt"), []byte("do not serve"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	log, err := audit.New(filepath.Join(t.TempDir(), "audit.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewServer(fab.NewService(log), webDir, nil).Handler()
+	request := httptest.NewRequest(http.MethodGet, "/..%5csecret.txt", nil)
+	recorder := httptest.NewRecorder()
+
+	handler.ServeHTTP(recorder, request)
+
+	if bytes.Contains(recorder.Body.Bytes(), []byte("do not serve")) {
+		t.Fatal("static handler served a file outside the web root")
+	}
+}
+
+func TestRejectsMultipleJSONValues(t *testing.T) {
+	t.Parallel()
+	body := bytes.NewBufferString(`{"name":"one","recipe":"r","toolIds":["MET-03"]} {"extra":true}`)
+	request := httptest.NewRequest(http.MethodPost, "/api/experiments", body)
+	recorder := httptest.NewRecorder()
+
+	testHandler(t).ServeHTTP(recorder, request)
+
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusBadRequest)
 	}
 }

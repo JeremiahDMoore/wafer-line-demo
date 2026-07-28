@@ -5,7 +5,7 @@ RUN npm ci
 COPY web/ ./
 RUN npm run build
 
-FROM golang:1.24-alpine AS go-build
+FROM golang:1.26-alpine AS go-build
 WORKDIR /src
 COPY go.mod ./
 COPY cmd/ ./cmd/

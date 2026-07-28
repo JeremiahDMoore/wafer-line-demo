@@ -1,7 +1,9 @@
 package audit
 
 import (
+	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -38,5 +40,15 @@ func TestAppendAndList(t *testing.T) {
 	}
 	if entries[0].ID != "b" || entries[1].ID != "c" {
 		t.Fatalf("List() returned unexpected order: %#v", entries)
+	}
+
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(log.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if permissions := info.Mode().Perm(); permissions != 0o600 {
+			t.Fatalf("audit log permissions = %o, want 600", permissions)
+		}
 	}
 }

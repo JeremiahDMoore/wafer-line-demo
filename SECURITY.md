@@ -13,6 +13,9 @@ Waferline is a portfolio simulation. It is not approved for connection to physic
 - Separate fault and recovery transitions
 - Input size limits and strict JSON decoding
 - Security response headers
+- Same-origin browser API access
+- Restrictive content security and browser permissions policies
+- Owner-only runtime data permissions
 - Server-side experiment-route validation
 - Graceful shutdown
 

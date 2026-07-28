@@ -16,6 +16,13 @@ web/*.tsbuildinfo
 # Runtime
 data/
 *.log
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
 
 # Editors and OS
 .DS_Store

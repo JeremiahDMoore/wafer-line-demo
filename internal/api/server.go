@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -51,15 +52,14 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+		w.Header().Set(
+			"Content-Security-Policy",
+			"default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; "+
+				"script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'",
+		)
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			w.Header().Set("Cache-Control", "no-store")
-			w.Header().Set("Access-Control-Allow-Origin", "*")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Idempotency-Key")
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-		}
-		if r.Method == http.MethodOptions {
-			w.WriteHeader(http.StatusNoContent)
-			return
 		}
 
 		next.ServeHTTP(w, r)
@@ -269,12 +269,7 @@ func (s *Server) static(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	requested := strings.TrimPrefix(
-		filepath.Clean(string(filepath.Separator)+strings.TrimPrefix(r.URL.Path, "/")),
-		string(filepath.Separator),
-	)
-	candidate := filepath.Join(s.webDir, requested)
-	if requested != "." {
+	if candidate, ok := staticCandidate(s.webDir, r.URL.Path); ok {
 		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
 			http.ServeFile(w, r, candidate)
 			return
@@ -290,7 +285,35 @@ func decodeJSON(body io.ReadCloser, target any) error {
 	if err := decoder.Decode(target); err != nil {
 		return fmt.Errorf("invalid JSON body: %w", err)
 	}
+	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		return errors.New("invalid JSON body: only one JSON value is allowed")
+	}
 	return nil
+}
+
+func staticCandidate(webDir, requestPath string) (string, bool) {
+	if strings.ContainsRune(requestPath, '\\') {
+		return "", false
+	}
+
+	cleaned := strings.TrimPrefix(path.Clean("/"+requestPath), "/")
+	if cleaned == "" || cleaned == "." {
+		return "", false
+	}
+
+	root, err := filepath.Abs(webDir)
+	if err != nil {
+		return "", false
+	}
+	candidate, err := filepath.Abs(filepath.Join(root, filepath.FromSlash(cleaned)))
+	if err != nil {
+		return "", false
+	}
+	relative, err := filepath.Rel(root, candidate)
+	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	return candidate, true
 }
 
 func writeEvent(w io.Writer, event domain.Event) error {
